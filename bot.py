@@ -450,6 +450,10 @@ def upload_to_youtube(metadata):
     if not token_path.exists():
         raise FileNotFoundError("token.json was not created; check YOUTUBE_TOKEN_JSON secret.")
 
+    privacy_status = os.getenv("YOUTUBE_PRIVACY_STATUS", "public").strip().lower()
+    if privacy_status not in {"public", "unlisted", "private"}:
+        privacy_status = "public"
+
     credentials = Credentials.from_authorized_user_file(
         str(token_path), ["https://www.googleapis.com/auth/youtube.upload"]
     )
@@ -470,7 +474,7 @@ def upload_to_youtube(metadata):
             "defaultAudioLanguage": "te",
         },
         "status": {
-            "privacyStatus": os.getenv("YOUTUBE_PRIVACY_STATUS", "public"),
+            "privacyStatus": privacy_status,
             "selfDeclaredMadeForKids": False,
         },
     }
