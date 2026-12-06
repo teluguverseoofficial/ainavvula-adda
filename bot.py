@@ -3,6 +3,7 @@ import difflib
 import hashlib
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -15,14 +16,13 @@ from google.genai import types
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from PIL import Image, ImageDraw, ImageFont
 
 sys.stdout.reconfigure(line_buffering=True)
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.1-flash-lite")
-IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 HISTORY_FILE = Path("used_scenarios.json")
+CLIPS_DIR = Path(os.getenv("CLIPS_LIBRARY_DIR", "clips_library"))
 OUTPUT_FILE = Path("final_short.mp4")
 SCENE_COUNT = 5
 HISTORY_LIMIT = 200
@@ -105,14 +105,10 @@ STORY RULES:
 - Natural spoken Telugu, lively and contemporary; no formal/news Telugu.
 - Start with a strong hook in the first spoken line.
 - Build a clear setup, escalation and surprising final punchline.
-- Total spoken dialogue: about 65-90 Telugu words.
+- Total spoken dialogue: about 65-90 Telugu words. Keep lines punchy with natural punctuation so voiceover sounds expressive and unhurried.
 - Use only 2 or 3 recurring characters in this skit.
-- Characters must be ordinary adult Telugu people; keep clothing and appearance consistent.
 - Dialogue speakers must match the character names.
-- Five scenes, each with a clear visual action and comic beat.
-- Image prompts must be detailed photorealistic live-action cinematic descriptions,
-  vertical 9:16 framing, expressive faces, realistic Indian/Telugu locations and clothing.
-- Do not ask the image model to render captions, subtitles, logos or readable text.
+- Five scenes, each with a clear real-world visual action/reaction (facial expressions, hand gestures, phone checks, tea/food, everyday objects) that works with real live-action/phone clips.
 - Avoid stereotypes, political persuasion, real celebrities, copyrighted characters and cruelty.
 
 Return valid JSON only with exactly these keys:
@@ -127,13 +123,13 @@ Return valid JSON only with exactly these keys:
     {{"speaker":"character name","text":"one spoken Telugu line"}}
   ],
   "scenes": [
-    {{"caption":"short Telugu beat caption","visual_prompt":"photorealistic scene prompt in English, describing visible action and camera framing"}}
+    {{"caption":"short Telugu beat caption","visual_prompt":"concise English action/reaction tags for clip matching (e.g. shock reaction, checking phone, pouring tea)"}}
   ]
 }}
 There must be exactly five scene objects. Do not include markdown fences.
 """
 
-    models_to_try = [TEXT_MODEL, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    models_to_try = [TEXT_MODEL, "gemini-3.1-flash-lite"]
     deduped_models = []
     for m in models_to_try:
         if m and m not in deduped_models:
@@ -142,7 +138,7 @@ There must be exactly five scene objects. Do not include markdown fences.
     last_error = None
     for attempt in range(6):
         model_name = deduped_models[min(attempt // 2, len(deduped_models) - 1)]
-        print(f"[1/5] Writing a fresh Telugu comedy script with {model_name} (attempt {attempt + 1})...")
+        print(f"[1/4] Writing a fresh Telugu comedy script with {model_name} (attempt {attempt + 1})...")
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -206,7 +202,7 @@ def media_duration(filename):
 
 
 async def generate_voice_and_subtitles(dialogue):
-    print("[2/5] Creating Telugu character dialogue and timed subtitles...")
+    print("[2/4] Creating Telugu character dialogue and timed subtitles...")
     voice_map = {"male": "te-IN-MohanNeural", "female": "te-IN-ShrutiNeural"}
     character_voice = {}
     audio_files = []
@@ -221,7 +217,8 @@ async def generate_voice_and_subtitles(dialogue):
         )
         text = line["text"].strip()
         filename = Path(f"dialogue_{index:02}.mp3")
-        communicate = edge_tts.Communicate(text, voice, rate="+5%", pitch="+1Hz")
+        # Natural conversational speed so Telugu pronunciation stays clear and unhurried
+        communicate = edge_tts.Communicate(text, voice, rate="+0%", pitch="+0Hz")
         await communicate.save(str(filename))
         duration = media_duration(filename)
         audio_files.append(filename)
@@ -229,7 +226,7 @@ async def generate_voice_and_subtitles(dialogue):
             f"{index + 1}\n{srt_timestamp(cursor)} --> {srt_timestamp(cursor + duration)}\n{text}\n"
         )
         cursor += duration
-        time.sleep(0.15)
+        await asyncio.sleep(0.15)
 
     concat_file = Path("audio_concat.txt")
     concat_file.write_text(
@@ -247,166 +244,71 @@ async def generate_voice_and_subtitles(dialogue):
     return media_duration("voice.mp3")
 
 
-def _load_telugu_font(size: int):
-    for font_candidate in [
-        os.path.expanduser("~/.fonts/Lohit-Telugu.ttf"),
-        "/usr/share/fonts/truetype/lohit-telugu/Lohit-Telugu.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansTelugu-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansTelugu-Regular.ttf",
-    ]:
-        if os.path.exists(font_candidate):
-            try:
-                return ImageFont.truetype(font_candidate, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-
-def _render_fallback_scene(filename: Path, index: int, caption: str):
-    palettes = [
-        ((24, 34, 79), (255, 193, 7), (255, 87, 34)),
-        ((15, 76, 92), (0, 229, 255), (255, 214, 0)),
-        ((74, 20, 140), (255, 64, 129), (255, 235, 59)),
-        ((27, 94, 32), (178, 255, 89), (255, 171, 0)),
-        ((106, 27, 154), (255, 110, 64), (0, 230, 118)),
+def _discover_real_clips() -> list[Path]:
+    if not CLIPS_DIR.exists():
+        return []
+    return [
+        p for p in CLIPS_DIR.rglob("*")
+        if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}
     ]
-    bg_top, accent_a, accent_b = palettes[index % len(palettes)]
-    img = Image.new("RGB", (1080, 1920), bg_top)
-    draw = ImageDraw.Draw(img)
-    draw.polygon([(0, 0), (1080, 0), (1080, 500), (0, 720)], fill=accent_a)
-    draw.polygon([(0, 1380), (1080, 1160), (1080, 1920), (0, 1920)], fill=accent_b)
-    draw.ellipse([(220, 560), (860, 1200)], fill=(20, 24, 48), outline=(255, 255, 255), width=8)
-
-    header_font = _load_telugu_font(42)
-    font = _load_telugu_font(56)
-    draw.text((60, 65), "AI Navvula Adda", fill=(15, 20, 40), font=header_font)
-
-    words = caption.split()
-    lines = []
-    cur = ""
-    for w in words:
-        test = f"{cur} {w}".strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if (bbox[2] - bbox[0]) <= 540:
-            cur = test
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-
-    start_y = 880 - (len(lines) * 72) // 2
-    for i, line in enumerate(lines):
-        bbox = draw.textbbox((0, 0), line, font=font)
-        x = (1080 - (bbox[2] - bbox[0])) // 2
-        y = start_y + i * 72
-        draw.text((x + 3, y + 3), line, fill=(0, 0, 0), font=font)
-        draw.text((x, y), line, fill=(255, 255, 255), font=font)
-
-    img.save(filename)
 
 
-def generate_realistic_scenes(kit):
-    print(f"[3/5] Generating {SCENE_COUNT} Telugu comedy scenes...")
-    character_bible = "\n".join(
-        f"{character['name']}: {character['look']}" for character in kit["characters"]
-    )
-    images = []
-    character_reference = None
-    previous_scene = None
-    image_quota_exhausted = False
-
-    for index, scene in enumerate(kit["scenes"]):
-        filename = Path(f"scene_{index:02}.png")
-        if image_quota_exhausted:
-            _render_fallback_scene(filename, index, scene["caption"])
-            images.append(filename)
-            print(f"Generated local comic scene {filename.name}: {scene['caption']}")
-            continue
-
-        prompt = f"""
-Create one photorealistic live-action cinematic frame for a Telugu comedy short.
-Vertical portrait 9:16 composition, realistic skin texture, expressive natural faces,
-authentic South Indian/Telugu setting, cinematic lighting, detailed background.
-Keep all recurring characters visually identical to the supplied reference image(s).
-CHARACTER CONTINUITY GUIDE:
-{character_bible}
-SCENE {index + 1} OF {SCENE_COUNT}:
-{scene['visual_prompt']}
-The scene should communicate the comic action through facial expressions and body language.
-No text, no captions, no watermark, no logos, no collage, no split panels.
-"""
-        contents = [prompt]
-        if character_reference is not None:
-            contents.append(character_reference)
-        if previous_scene is not None and previous_scene is not character_reference:
-            contents.append(previous_scene)
-
-        for attempt in range(2):
-            try:
-                response = client.models.generate_content(
-                    model=IMAGE_MODEL,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        response_modalities=["TEXT", "IMAGE"],
-                        image_config=types.ImageConfig(aspect_ratio="9:16"),
-                    ),
-                )
-                image_part = next(
-                    (part for part in response.parts if getattr(part, "inline_data", None)),
-                    None,
-                )
-                if image_part is None:
-                    raise RuntimeError("Image model returned no image.")
-                image = image_part.as_image()
-                image.save(filename)
-                images.append(filename)
-                if character_reference is None:
-                    character_reference = Image.open(filename).copy()
-                previous_scene = Image.open(filename).copy()
-                print(f"Generated {filename.name}: {scene['caption']}")
-                break
-            except Exception as error:
-                print(f"Scene {index + 1} image attempt {attempt + 1} failed: {error}")
-                if "429" in str(error) or "RESOURCE_EXHAUSTED" in str(error):
-                    image_quota_exhausted = True
-                    break
-                time.sleep(3)
-        else:
-            image_quota_exhausted = True
-
-        if len(images) <= index:
-            _render_fallback_scene(filename, index, scene["caption"])
-            images.append(filename)
-            print(f"Generated local comic scene {filename.name}: {scene['caption']}")
-
-    return images
+def _pick_clip(scene: dict, available: list[Path], used: set[Path]) -> Path:
+    unused = [p for p in available if p not in used]
+    pool = unused if unused else available
+    keywords = [
+        w.lower()
+        for w in f"{scene.get('visual_prompt', '')} {scene.get('caption', '')}".split()
+        if len(w) >= 4
+    ]
+    scored = []
+    for path in pool:
+        stem = path.stem.lower().replace("_", " ").replace("-", " ")
+        score = sum(1 for kw in keywords if kw in stem)
+        scored.append((score, random.random(), path))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    chosen = scored[0][2]
+    used.add(chosen)
+    return chosen
 
 
-def render_comedy_short(image_files, total_duration):
-    print("[4/5] Rendering the vertical 1080x1920 Telugu comedy Short...")
-    clip_duration = total_duration / len(image_files)
-    frames_per_clip = max(1, round(clip_duration * 30))
+def render_comedy_short(scenes, total_duration):
+    print("[3/4] Assembling real video clips into 1080x1920 Telugu comedy Short...")
+    clips = _discover_real_clips()
+    if not clips:
+        raise RuntimeError(
+            f"No video clips found in '{CLIPS_DIR}/'. Add 3-5 second vertical (.mp4/.mov) "
+            "reaction or everyday clips so the video uses real footage instead of colored shapes."
+        )
+
+    clip_duration = total_duration / len(scenes)
+    used_clips: set[Path] = set()
     clip_paths = []
 
-    for index, image_path in enumerate(image_files):
+    vf = (
+        "scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,"
+        "eq=contrast=1.04:saturation=1.06,"
+        "fps=30,format=yuv420p"
+    )
+
+    for index, scene in enumerate(scenes):
+        chosen = _pick_clip(scene, clips, used_clips)
+        src_dur = max(0.5, media_duration(chosen))
         clip_name = Path(f"clip_{index:02}.mp4")
-        zoom_filter = (
-            "scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,"
-            f"zoompan=z='min(zoom+0.0012,1.12)':d={frames_per_clip}:"
-            "s=1080x1920:fps=30,format=yuv420p"
-        )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(image_path),
-                "-vf", zoom_filter, "-t", f"{clip_duration:.3f}",
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                str(clip_name),
-            ],
-            check=True,
-        )
+        print(f"  Scene {index + 1}: {chosen.name} ({clip_duration:.2f}s)")
+
+        cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+        if src_dur < clip_duration:
+            cmd += ["-stream_loop", "-1"]
+        cmd += [
+            "-i", str(chosen),
+            "-t", f"{clip_duration:.3f}",
+            "-vf", vf,
+            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            str(clip_name),
+        ]
+        subprocess.run(cmd, check=True)
         clip_paths.append(clip_name)
 
     Path("video_concat.txt").write_text(
@@ -425,8 +327,8 @@ def render_comedy_short(image_files, total_duration):
     font_dir = os.path.expanduser("~/.fonts")
     subtitle_style = (
         "FontName=Lohit Telugu,FontSize=20,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00101010,BackColour=&H80000000,BorderStyle=3,"
-        "Outline=2,Shadow=1,Alignment=2,MarginV=170"
+        "OutlineColour=&H00101010,BackColour=&H88000000,BorderStyle=3,"
+        "Outline=2,Shadow=1,Alignment=2,MarginV=175"
     )
     subtitle_filter = f"subtitles=subs.srt:fontsdir={font_dir}:force_style='{subtitle_style}'"
     subprocess.run(
@@ -445,7 +347,7 @@ def render_comedy_short(image_files, total_duration):
 
 
 def upload_to_youtube(metadata):
-    print("[5/5] Uploading the sample Telugu comedy Short to YouTube...")
+    print("[4/4] Uploading Telugu comedy Short to YouTube...")
     token_path = Path("token.json")
     if not token_path.exists():
         raise FileNotFoundError("token.json was not created; check YOUTUBE_TOKEN_JSON secret.")
@@ -463,10 +365,10 @@ def upload_to_youtube(metadata):
             "title": metadata["title"][:100],
             "description": (
                 f"{metadata['description']}\n\n"
-                "#AINavvulaAdda #TeluguComedy #AIComedy #TeluguShorts #FunnyVideos"
+                "#AINavvulaAdda #TeluguComedy #TeluguShorts #FunnyVideos"
             ),
             "tags": [
-                "AINavvulaAdda", "TeluguComedy", "AIComedy", "TeluguShorts",
+                "AINavvulaAdda", "TeluguComedy", "TeluguShorts",
                 "FunnyTelugu", "TeluguFunnyVideos", "Shorts",
             ],
             "categoryId": "23",
@@ -490,8 +392,7 @@ def main():
     print(f"Today's premise: {kit['scenario_key']}")
     print(f"Title: {kit['title']}")
     total_duration = asyncio.run(generate_voice_and_subtitles(kit["dialogue"]))
-    images = generate_realistic_scenes(kit)
-    render_comedy_short(images, total_duration)
+    render_comedy_short(kit["scenes"], total_duration)
     upload_to_youtube(kit)
 
 
