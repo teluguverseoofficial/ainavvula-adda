@@ -4,7 +4,8 @@ import os, re, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -24,6 +25,9 @@ def initialize_visual_db():
             id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
             appearance TEXT NOT NULL, wardrobe TEXT NOT NULL, style TEXT NOT NULL,
             reference_notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(characters)").fetchall()}
+        if "image_filename" not in columns:
+            c.execute("ALTER TABLE characters ADD COLUMN image_filename TEXT")
         c.execute("""CREATE TABLE IF NOT EXISTS scene_plans (
             id TEXT PRIMARY KEY, script_id TEXT NOT NULL, scene_number INTEGER NOT NULL,
             heading TEXT NOT NULL, duration_seconds INTEGER NOT NULL, dialogue TEXT NOT NULL,
@@ -63,11 +67,59 @@ def create_character(p: CharacterCreate):
         c.close()
     return item
 
+IMAGE_DIR = APP_DIR / "data" / "character_images"
+ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+@router.post("/characters/{character_id}/image")
+async def upload_character_image(character_id: str, file: UploadFile = File(...)):
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=415, detail="Upload a JPG, PNG or WEBP image.")
+    c = db()
+    try:
+        row = c.execute("SELECT image_filename FROM characters WHERE id=?", (character_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Character not found")
+        data = await file.read(MAX_IMAGE_BYTES + 1)
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Image must be between 1 byte and 8 MB.")
+        IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+        filename = character_id + ALLOWED_IMAGE_TYPES[file.content_type]
+        (IMAGE_DIR / filename).write_bytes(data)
+        old = row["image_filename"]
+        c.execute("UPDATE characters SET image_filename=? WHERE id=?", (filename, character_id))
+        c.commit()
+        if old and old != filename:
+            try:
+                (IMAGE_DIR / old).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return {"character_id": character_id, "image_url": "/api/characters/" + character_id + "/image", "filename": filename}
+    finally:
+        c.close()
+
+@router.get("/characters/{character_id}/image")
+def get_character_image(character_id: str):
+    c = db()
+    try:
+        row = c.execute("SELECT image_filename FROM characters WHERE id=?", (character_id,)).fetchone()
+        if not row or not row["image_filename"]:
+            raise HTTPException(status_code=404, detail="No reference image uploaded")
+        path = IMAGE_DIR / row["image_filename"]
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Reference image file is missing")
+        return FileResponse(path)
+    finally:
+        c.close()
+
 @router.get("/characters")
 def list_characters():
     c = db()
     try:
-        return [dict(x) for x in c.execute("SELECT * FROM characters ORDER BY created_at DESC").fetchall()]
+        items = [dict(x) for x in c.execute("SELECT * FROM characters ORDER BY created_at DESC").fetchall()]
+        for item in items:
+            item["image_url"] = "/api/characters/" + item["id"] + "/image" if item.get("image_filename") else None
+        return items
     finally:
         c.close()
 
