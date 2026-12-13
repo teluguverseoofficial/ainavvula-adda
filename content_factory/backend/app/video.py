@@ -1,0 +1,344 @@
+"""Phase 4: local FFmpeg video rendering from scene plans and uploaded character references."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+APP_DIR = Path(__file__).resolve().parents[1]
+DB_PATH = Path(os.getenv("CONTENT_FACTORY_DB", str(APP_DIR / "data" / "content_factory.db")))
+DATA_DIR = APP_DIR / "data"
+IMAGE_DIR = DATA_DIR / "character_images"
+RENDER_DIR = DATA_DIR / "renders"
+router = APIRouter(prefix="/api", tags=["video rendering"])
+
+WIDTH, HEIGHT, FPS = 720, 1280, 24
+MAX_SCENES = 20
+
+
+def db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def initialize_video_db():
+    conn = db()
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS video_renders (
+            id TEXT PRIMARY KEY, script_id TEXT NOT NULL, status TEXT NOT NULL,
+            filename TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ffmpeg_path():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="FFmpeg is unavailable. Install the backend requirements again.") from exc
+
+
+def find_font():
+    candidates = [
+        os.getenv("CONTENT_FACTORY_FONT", ""),
+        r"C:\Windows\Fonts\Nirmala.ttf",
+        r"C:\Windows\Fonts\NirmalaS.ttf",
+        r"C:\Windows\Fonts\NirmalaB.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansTelugu-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def get_font(size):
+    path = find_font()
+    if path:
+        try:
+            return ImageFont.truetype(path, size=size, layout_engine=ImageFont.Layout.RAQM)
+        except Exception:
+            return ImageFont.truetype(path, size=size)
+    return ImageFont.load_default()
+
+
+def wrap_text(draw, text, font, max_width):
+    words = str(text or "").split()
+    lines, current = [], ""
+    for word in words:
+        trial = f"{current} {word}".strip()
+        if current and draw.textbbox((0, 0), trial, font=font)[2] > max_width:
+            lines.append(current)
+            current = word
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    return lines or [""]
+
+
+def rounded_cover(image_path, size):
+    im = Image.open(image_path).convert("RGB")
+    im = ImageOps.fit(im, size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.35))
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=26, fill=255)
+    out = Image.new("RGB", size, "#182233")
+    out.paste(im, (0, 0), mask)
+    return out
+
+
+def make_scene_card(scene, characters, script_title, index, total, output_path):
+    canvas = Image.new("RGB", (WIDTH, HEIGHT), "#101725")
+    draw = ImageDraw.Draw(canvas)
+    # Subtle vertical gradient background.
+    for y in range(HEIGHT):
+        t = y / HEIGHT
+        color = (17 + int(8 * t), 25 + int(8 * t), 39 + int(12 * t))
+        draw.line((0, y, WIDTH, y), fill=color)
+
+    title_font = get_font(34)
+    label_font = get_font(20)
+    dialogue_font = get_font(28)
+    small_font = get_font(17)
+
+    draw.rounded_rectangle((34, 30, WIDTH - 34, 118), radius=22, fill="#202c3d", outline="#3b4a60", width=2)
+    draw.text((58, 48), script_title[:42], font=title_font, fill="#eff5e6")
+    draw.text((WIDTH - 145, 82), f"{index:02d}/{total:02d}", font=small_font, fill="#b9e77b")
+
+    heading = str(scene.get("heading") or f"Scene {index}")
+    draw.text((42, 145), heading[:58], font=label_font, fill="#c9ed91")
+
+    # Display up to two reference portraits; these are the actual uploaded character assets.
+    selected = characters[:2]
+    if selected:
+        card_w = 292 if len(selected) == 2 else 420
+        card_h = 570
+        gap = 22
+        start_x = (WIDTH - (len(selected) * card_w + (len(selected) - 1) * gap)) // 2
+        for n, char in enumerate(selected):
+            x = start_x + n * (card_w + gap)
+            portrait = rounded_cover(char["image_path"], (card_w, card_h))
+            canvas.paste(portrait, (x, 205))
+            draw.rounded_rectangle((x, 205, x + card_w, 205 + card_h), radius=26, outline="#52627a", width=3)
+            draw.rounded_rectangle((x + 12, 205 + card_h - 62, x + card_w - 12, 205 + card_h - 14), radius=14, fill="#111925")
+            name_font = get_font(22)
+            name = str(char["name"])[:24]
+            bbox = draw.textbbox((0, 0), name, font=name_font)
+            draw.text((x + (card_w - (bbox[2] - bbox[0])) // 2, 205 + card_h - 53), name, font=name_font, fill="#ffffff")
+    else:
+        draw.rounded_rectangle((70, 250, WIDTH - 70, 760), radius=28, fill="#263449")
+        draw.text((110, 480), "AI NAVVULA ADDA", font=title_font, fill="#c9ed91")
+
+    dialogue = str(scene.get("dialogue") or scene.get("visual_direction") or "")
+    visual = str(scene.get("visual_direction") or "")
+    draw.rounded_rectangle((34, 820, WIDTH - 34, 1218), radius=26, fill="#202c3d", outline="#3b4a60", width=2)
+    draw.text((58, 846), "DIALOGUE / NARRATION", font=small_font, fill="#c9ed91")
+    y = 890
+    for line in wrap_text(draw, dialogue, dialogue_font, WIDTH - 116)[:5]:
+        draw.text((58, y), line, font=dialogue_font, fill="#ffffff")
+        y += 43
+    if visual and visual.strip() != dialogue.strip():
+        draw.text((58, 1138), "VISUAL: " + visual[:65], font=small_font, fill="#aebbd0")
+    canvas.save(output_path, quality=94)
+
+
+def run_checked(command):
+    proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode:
+        message = (proc.stderr or proc.stdout or "FFmpeg render failed")[-1800:]
+        raise RuntimeError(message)
+
+
+def render_script(script_id):
+    conn = db()
+    try:
+        script = conn.execute("SELECT * FROM content_items WHERE id=?", (script_id,)).fetchone()
+        if not script:
+            raise HTTPException(status_code=404, detail="Script not found")
+        if script["status"] != "approved":
+            raise HTTPException(status_code=409, detail="Approve the script before rendering.")
+        scenes = [dict(row) for row in conn.execute(
+            "SELECT * FROM scene_plans WHERE script_id=? ORDER BY scene_number", (script_id,)
+        ).fetchall()]
+        if not scenes:
+            raise HTTPException(status_code=409, detail="Generate a scene plan before rendering.")
+        if len(scenes) > MAX_SCENES:
+            raise HTTPException(status_code=422, detail=f"A video can contain at most {MAX_SCENES} scenes.")
+        if len(scenes) > max(1, int(script["duration_seconds"]) // 2):
+            raise HTTPException(status_code=422, detail="There are too many scenes for this video duration. Reduce the scene count and try again.")
+        selected_ids = [r["character_id"] for r in conn.execute("SELECT character_id FROM script_characters WHERE script_id=?", (script_id,)).fetchall()]
+        if selected_ids:
+            marks = ",".join("?" for _ in selected_ids)
+            char_rows = conn.execute(
+                f"SELECT id,name,image_filename FROM characters WHERE image_filename IS NOT NULL AND id IN ({marks}) ORDER BY created_at",
+                selected_ids
+            ).fetchall()
+        else:
+            # Compatibility for scene plans created before character associations were stored.
+            char_rows = conn.execute(
+                "SELECT id,name,image_filename FROM characters WHERE image_filename IS NOT NULL ORDER BY created_at"
+            ).fetchall()
+        characters = []
+        for row in char_rows:
+            image_path = IMAGE_DIR / row["image_filename"]
+            if image_path.is_file():
+                characters.append({"id": row["id"], "name": row["name"], "image_path": str(image_path)})
+        if not characters:
+            raise HTTPException(status_code=422, detail="Upload at least one character reference image in Character Library.")
+        render_id = str(uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "INSERT INTO video_renders (id,script_id,status,created_at) VALUES (?,?,?,?)",
+            (render_id, script_id, "rendering", now)
+        )
+        conn.commit()
+        title = script["title"]
+        target_duration = max(5, int(script["duration_seconds"]))
+    finally:
+        conn.close()
+
+    RENDER_DIR.mkdir(parents=True, exist_ok=True)
+    output_name = f"{render_id}.mp4"
+    output_path = RENDER_DIR / output_name
+    ffmpeg = ffmpeg_path()
+    try:
+        with tempfile.TemporaryDirectory(prefix="content-factory-") as tmp:
+            temp = Path(tmp)
+            segment_paths = []
+            weights = [max(1, int(s.get("duration_seconds") or 1)) for s in scenes]
+            total_weight = sum(weights)
+            durations = [max(1, int(target_duration * w / total_weight)) for w in weights]
+            while sum(durations) > target_duration:
+                idx = max((i for i, value in enumerate(durations) if value > 1), key=lambda i: durations[i], default=None)
+                if idx is None:
+                    break
+                durations[idx] -= 1
+            durations[-1] += target_duration - sum(durations)
+            for i, (scene, seconds) in enumerate(zip(scenes, durations), 1):
+                card_path = temp / f"scene_{i:02d}.jpg"
+                segment_path = temp / f"segment_{i:02d}.mp4"
+                make_scene_card(scene, characters, title, i, len(scenes), card_path)
+                frames = seconds * FPS
+                vf = (
+                    "scale=720:1280,"
+                    f"zoompan=z='min(zoom+0.00045,1.06)':d=1:s=720x1280:fps={FPS},"
+                    "format=yuv420p"
+                )
+                run_checked([
+                    ffmpeg, "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(card_path),
+                    "-vf", vf, "-frames:v", str(frames), "-an", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p", str(segment_path)
+                ])
+                segment_paths.append(segment_path)
+
+            concat_file = temp / "concat.txt"
+            concat_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
+            music_path = Path(os.getenv("CONTENT_FACTORY_BACKGROUND_MUSIC", str(DATA_DIR / "background_music.mp3")))
+            cmd = [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file)]
+            if music_path.is_file():
+                cmd += ["-stream_loop", "-1", "-i", str(music_path), "-map", "0:v:0", "-map", "1:a:0",
+                        "-af", "volume=0.12", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+            else:
+                cmd += ["-an"]
+            cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_path)]
+            run_checked(cmd)
+
+        conn = db()
+        try:
+            conn.execute(
+                "UPDATE video_renders SET status=?,filename=?,duration_seconds=? WHERE id=?",
+                ("completed", output_name, target_duration, render_id)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return {"id": render_id, "script_id": script_id, "status": "completed",
+                "duration_seconds": target_duration, "video_url": f"/api/renders/{render_id}/video",
+                "download_url": f"/api/renders/{render_id}/download"}
+    except Exception as exc:
+        conn = db()
+        try:
+            conn.execute("UPDATE video_renders SET status=?,error=? WHERE id=?",
+                         ("failed", str(exc)[:1800], render_id))
+            conn.commit()
+        finally:
+            conn.close()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=500, detail=f"Video render failed: {str(exc)[:900]}") from exc
+
+
+@router.get("/video/capabilities")
+def video_capabilities():
+    try:
+        ffmpeg = ffmpeg_path()
+        available = Path(ffmpeg).is_file()
+    except HTTPException:
+        available = False
+    conn = db()
+    try:
+        images = conn.execute("SELECT COUNT(*) FROM characters WHERE image_filename IS NOT NULL").fetchone()[0]
+    finally:
+        conn.close()
+    return {"ffmpeg_available": available, "reference_images": images,
+            "render_mode": "local_ffmpeg_motion_comic", "resolution": "720x1280", "fps": FPS}
+
+
+@router.post("/scripts/{script_id}/render", status_code=201)
+def create_video(script_id: str):
+    return render_script(script_id)
+
+
+def get_render(render_id):
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM video_renders WHERE id=?", (render_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Render not found")
+        return dict(row)
+    finally:
+        conn.close()
+
+
+@router.get("/renders/{render_id}")
+def render_status(render_id: str):
+    item = get_render(render_id)
+    return {**item, "video_url": f"/api/renders/{render_id}/video" if item["filename"] else None}
+
+
+@router.get("/renders/{render_id}/video")
+def stream_video(render_id: str):
+    item = get_render(render_id)
+    if item["status"] != "completed" or not item["filename"]:
+        raise HTTPException(status_code=409, detail="Video is not ready.")
+    path = RENDER_DIR / item["filename"]
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Rendered video file is missing.")
+    return FileResponse(path, media_type="video/mp4")
+
+
+@router.get("/renders/{render_id}/download")
+def download_video(render_id: str):
+    item = get_render(render_id)
+    if item["status"] != "completed" or not item["filename"]:
+        raise HTTPException(status_code=409, detail="Video is not ready.")
+    path = RENDER_DIR / item["filename"]
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Rendered video file is missing.")
+    return FileResponse(path, media_type="video/mp4", filename=f"ai-navvula-adda-{render_id[:8]}.mp4")

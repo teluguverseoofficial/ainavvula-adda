@@ -28,6 +28,9 @@ def initialize_visual_db():
         columns = {row["name"] for row in c.execute("PRAGMA table_info(characters)").fetchall()}
         if "image_filename" not in columns:
             c.execute("ALTER TABLE characters ADD COLUMN image_filename TEXT")
+        c.execute("""CREATE TABLE IF NOT EXISTS script_characters (
+            script_id TEXT NOT NULL, character_id TEXT NOT NULL,
+            PRIMARY KEY (script_id, character_id))""")
         c.execute("""CREATE TABLE IF NOT EXISTS scene_plans (
             id TEXT PRIMARY KEY, script_id TEXT NOT NULL, scene_number INTEGER NOT NULL,
             heading TEXT NOT NULL, duration_seconds INTEGER NOT NULL, dialogue TEXT NOT NULL,
@@ -158,6 +161,9 @@ def plan_scenes(script_id: str, p: ScenePlanRequest):
                 raise HTTPException(status_code=422, detail="One or more characters were not found")
         if c.execute("SELECT id FROM scene_plans WHERE script_id=?", (script_id,)).fetchone():
             raise HTTPException(status_code=409, detail="A scene plan already exists for this script")
+        c.execute("DELETE FROM script_characters WHERE script_id=?", (script_id,))
+        for character_id in p.character_ids:
+            c.execute("INSERT OR IGNORE INTO script_characters (script_id,character_id) VALUES (?,?)", (script_id, character_id))
         groups = split_scenes(script["script_text"])
         total = max(1, int(script["duration_seconds"]))
         per = max(3, total // len(groups))
