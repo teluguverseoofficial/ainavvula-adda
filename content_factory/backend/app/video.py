@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import importlib.util
+import json
 import sqlite3
 import subprocess
 import tempfile
@@ -108,6 +109,28 @@ def rounded_cover(image_path, size):
     return out
 
 
+def scene_dialogue_items(scene):
+    raw = str(scene.get("dialogue") or "").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, dict) and str(item.get("text", "")).strip()]
+    except (ValueError, TypeError):
+        pass
+    # Legacy plans may contain the whole scene body, including visual prompts.
+    # Only recover explicitly speaker-tagged lines; never speak unlabelled scene text.
+    items = []
+    for line in raw.splitlines():
+        match = __import__("re").match(r"^(NANNA|KARTHIK|NARRATOR)\s*:\s*(.+)$", line.strip(), flags=__import__("re").I)
+        if match:
+            key = match.group(1).upper()
+            speaker = {"NANNA": "Nanna", "KARTHIK": "Karthik", "NARRATOR": "Narrator"}[key]
+            items.append({"speaker": speaker, "text": match.group(2).strip()})
+    return items
+
+
 def make_scene_card(scene, characters, script_title, index, total, output_path):
     canvas = Image.new("RGB", (WIDTH, HEIGHT), "#101725")
     draw = ImageDraw.Draw(canvas)
@@ -150,7 +173,8 @@ def make_scene_card(scene, characters, script_title, index, total, output_path):
         draw.rounded_rectangle((70, 250, WIDTH - 70, 760), radius=28, fill="#263449")
         draw.text((110, 480), "AI NAVVULA ADDA", font=title_font, fill="#c9ed91")
 
-    dialogue = str(scene.get("dialogue") or scene.get("visual_direction") or "")
+    dialogue_items = scene_dialogue_items(scene)
+    dialogue = "\n".join(str(item.get("speaker", "Narrator")) + ": " + str(item.get("text", "")) for item in dialogue_items)
     visual = str(scene.get("visual_direction") or "")
     draw.rounded_rectangle((34, 820, WIDTH - 34, 1218), radius=26, fill="#202c3d", outline="#3b4a60", width=2)
     draw.text((58, 846), "DIALOGUE / NARRATION", font=small_font, fill="#c9ed91")
@@ -259,18 +283,34 @@ def render_script(script_id, request: RenderRequest):
             if request.voice_enabled:
                 voice_segments = []
                 for i, (scene, seconds) in enumerate(zip(scenes, durations), 1):
-                    spoken_text = str(scene.get("dialogue") or "").strip()
+                    dialogue_items = scene_dialogue_items(scene)
                     voice_raw = temp / f"voice_raw_{i:02d}.mp3"
                     voice_segment = temp / f"voice_{i:02d}.mp3"
-                    if spoken_text:
-                        tts = subprocess.run(
-                            [os.getenv("PYTHON_EXECUTABLE", os.sys.executable), "-m", "edge_tts",
-                             "--voice", request.voice_name, "--text", spoken_text,
-                             "--write-media", str(voice_raw)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-                        )
-                        if tts.returncode != 0 or not voice_raw.is_file():
-                            raise RuntimeError("Telugu voice generation failed. Check your internet connection and try again. " + (tts.stderr or tts.stdout or "")[-700:])
+                    if dialogue_items:
+                        line_files = []
+                        for line_no, item in enumerate(dialogue_items, 1):
+                            speaker = str(item.get("speaker") or "Narrator").strip().lower()
+                            # One Telugu neural voice with distinct delivery profiles, not separate actors.
+                            if speaker == "nanna":
+                                rate, pitch = "-10%", "-6Hz"
+                            elif speaker == "karthik":
+                                rate, pitch = "+10%", "+8Hz"
+                            else:
+                                rate, pitch = "+0%", "+0Hz"
+                            line_file = temp / f"voice_{i:02d}_{line_no:02d}.mp3"
+                            tts = subprocess.run(
+                                [os.getenv("PYTHON_EXECUTABLE", os.sys.executable), "-m", "edge_tts",
+                                 "--voice", request.voice_name, "--rate", rate, "--pitch", pitch,
+                                 "--text", str(item.get("text", "")).strip(), "--write-media", str(line_file)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                            )
+                            if tts.returncode != 0 or not line_file.is_file():
+                                raise RuntimeError("Telugu voice generation failed. Check your internet connection and try again. " + (tts.stderr or tts.stdout or "")[-700:])
+                            line_files.append(line_file)
+                        line_list = temp / f"voice_lines_{i:02d}.txt"
+                        line_list.write_text("".join("file '" + p.as_posix() + "'\n" for p in line_files), encoding="utf-8")
+                        run_checked([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(line_list),
+                                     "-c:a", "libmp3lame", "-q:a", "4", str(voice_raw)])
                         run_checked([ffmpeg, "-y", "-i", str(voice_raw), "-af", "apad",
                                      "-t", str(seconds), "-ar", "44100", "-ac", "2", str(voice_segment)])
                     else:
