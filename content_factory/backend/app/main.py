@@ -73,6 +73,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(scripts_router)
+
 @app.on_event("startup")
 def on_startup() -> None:
     initialize_database()
