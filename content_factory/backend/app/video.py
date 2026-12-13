@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -22,6 +23,10 @@ router = APIRouter(prefix="/api", tags=["video rendering"])
 
 WIDTH, HEIGHT, FPS = 720, 1280, 24
 MAX_SCENES = 20
+
+class RenderRequest(BaseModel):
+    voice_enabled: bool = True
+    voice_name: str = Field(default="te-IN-MohanNeural", pattern=r"^te-IN-(Mohan|Shruti)Neural$")
 
 
 def db():
@@ -164,7 +169,7 @@ def run_checked(command):
         raise RuntimeError(message)
 
 
-def render_script(script_id):
+def render_script(script_id, request: RenderRequest):
     conn = db()
     try:
         script = conn.execute("SELECT * FROM content_items WHERE id=?", (script_id,)).fetchone()
@@ -249,8 +254,42 @@ def render_script(script_id):
             concat_file = temp / "concat.txt"
             concat_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
             music_path = Path(os.getenv("CONTENT_FACTORY_BACKGROUND_MUSIC", str(DATA_DIR / "background_music.mp3")))
+            voice_concat = None
+            if request.voice_enabled:
+                voice_segments = []
+                for i, (scene, seconds) in enumerate(zip(scenes, durations), 1):
+                    spoken_text = str(scene.get("dialogue") or "").strip()
+                    voice_raw = temp / f"voice_raw_{i:02d}.mp3"
+                    voice_segment = temp / f"voice_{i:02d}.mp3"
+                    if spoken_text:
+                        tts = subprocess.run(
+                            [os.getenv("PYTHON_EXECUTABLE", os.sys.executable), "-m", "edge_tts",
+                             "--voice", request.voice_name, "--text", spoken_text,
+                             "--write-media", str(voice_raw)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                        )
+                        if tts.returncode != 0 or not voice_raw.is_file():
+                            raise RuntimeError("Telugu voice generation failed. Check your internet connection and try again. " + (tts.stderr or tts.stdout or "")[-700:])
+                        run_checked([ffmpeg, "-y", "-i", str(voice_raw), "-af", "apad",
+                                     "-t", str(seconds), "-ar", "44100", "-ac", "2", str(voice_segment)])
+                    else:
+                        run_checked([ffmpeg, "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                                     "-t", str(seconds), str(voice_segment)])
+                    voice_segments.append(voice_segment)
+                voice_list = temp / "voice_concat.txt"
+                voice_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in voice_segments), encoding="utf-8")
+                voice_concat = temp / "voice_all.mp3"
+                run_checked([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(voice_list),
+                             "-c:a", "libmp3lame", "-q:a", "4", str(voice_concat)])
+
             cmd = [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file)]
-            if music_path.is_file():
+            if voice_concat and music_path.is_file():
+                cmd += ["-i", str(voice_concat), "-stream_loop", "-1", "-i", str(music_path),
+                        "-filter_complex", "[1:a]volume=1.0[voice];[2:a]volume=0.10[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]",
+                        "-map", "0:v:0", "-map", "[a]", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+            elif voice_concat:
+                cmd += ["-i", str(voice_concat), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+            elif music_path.is_file():
                 cmd += ["-stream_loop", "-1", "-i", str(music_path), "-map", "0:v:0", "-map", "1:a:0",
                         "-af", "volume=0.12", "-c:a", "aac", "-b:a", "128k", "-shortest"]
             else:
@@ -297,12 +336,14 @@ def video_capabilities():
     finally:
         conn.close()
     return {"ffmpeg_available": available, "reference_images": images,
-            "render_mode": "local_ffmpeg_motion_comic", "resolution": "720x1280", "fps": FPS}
+            "render_mode": "local_ffmpeg_motion_comic", "resolution": "720x1280", "fps": FPS,
+            "voice_available": __import__("importlib").util.find_spec("edge_tts") is not None,
+            "telugu_voices": ["te-IN-MohanNeural", "te-IN-ShrutiNeural"]}
 
 
 @router.post("/scripts/{script_id}/render", status_code=201)
-def create_video(script_id: str):
-    return render_script(script_id)
+def create_video(script_id: str, request: RenderRequest = RenderRequest()):
+    return render_script(script_id, request)
 
 
 def get_render(render_id):
