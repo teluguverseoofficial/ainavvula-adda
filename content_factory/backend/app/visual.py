@@ -132,7 +132,7 @@ def split_scenes(script):
         s = re.sub(r"^[#*\s]+|[*\s]+$", "", line.strip())
         if not s:
             continue
-        if re.match(r"^(HOOK|SCENE\s*\\d+|ENDING|INTRO|OUTRO)(\s*[-—:]|$)", s, re.I):
+        if re.match(r"^(HOOK|SCENE\s*\d+|ENDING|INTRO|OUTRO)(\s*[-—:]|$)", s, re.I):
             if current:
                 groups.append(current)
             current = {"heading": s, "lines": []}
