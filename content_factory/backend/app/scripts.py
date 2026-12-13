@@ -60,8 +60,11 @@ def make_prompt(p):
         ". Category: " + p.category_id + ". Style: " + p.production_style +
         ". Audience: " + p.audience + ". Duration: " + str(p.duration_seconds) +
         " seconds. Title: " + p.title + ". Topic: " + p.topic +
-        ". Include a hook, timed scenes, visual directions, dialogue/narration, captions, and ending. "
-        "Keep it original; do not use copyrighted characters or invent factual claims. Plain text only.")
+        ". Include a hook, timed scenes, visual directions, dialogue, captions, and ending. "
+        "For animated family comedy, put visual instructions only on lines beginning VISUAL:. "
+        "Put every spoken line on its own line using exactly NANNA: spoken Telugu dialogue or KARTHIK: spoken Telugu dialogue. "
+        "Use natural colloquial Telugu script. Never put camera directions, image prompts, emotions, or stage instructions in spoken dialogue. "
+        "Do not use generic DIALOGUE: labels. Keep it original; do not use copyrighted characters or invent factual claims. Plain text only.")
 
 def local_model(prompt):
     model = os.getenv("OLLAMA_MODEL", "").strip()
