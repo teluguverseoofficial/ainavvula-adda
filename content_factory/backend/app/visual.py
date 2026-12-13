@@ -172,9 +172,17 @@ def plan_scenes(script_id: str, p: ScenePlanRequest):
             f'{x["name"]}: {x["appearance"]}; wardrobe: {x["wardrobe"]}' for x in chars
         ) or "No character profile selected"
         for i, g in enumerate(groups, 1):
-            body = " ".join(g["lines"])
-            visual = " ".join(x for x in g["lines"] if x.upper().startswith(("VISUAL:", "ACTION:"))) or body
-            dialogue = " ".join(x for x in g["lines"] if x.upper().startswith(("DIALOGUE:", "NARRATION:", "VOICEOVER:"))) or body
+            visual_lines = [x.split(":", 1)[1].strip() for x in g["lines"] if x.upper().startswith(("VISUAL:", "ACTION:"))]
+            visual = " ".join(visual_lines) or "Show the characters reacting naturally to the scene situation."
+            dialogue_lines = []
+            for raw_line in g["lines"]:
+                line = re.sub(r"^(DIALOGUE|NARRATION|VOICEOVER)\\s*:\\s*", "", raw_line.strip(), flags=re.I)
+                match = re.match(r"^(NANNA|KARTHIK|NARRATOR|NARRATION)\\s*:\\s*(.+)$", line, flags=re.I)
+                if match:
+                    key = match.group(1).upper()
+                    speaker = {"NANNA": "Nanna", "KARTHIK": "Karthik", "NARRATOR": "Narrator", "NARRATION": "Narrator"}[key]
+                    dialogue_lines.append({"speaker": speaker, "text": match.group(2).strip()})
+            dialogue = __import__("json").dumps(dialogue_lines, ensure_ascii=False)
             camera = "Vertical 9:16 composition, clear subject framing, expressive readable action, consistent lighting."
             prompt = (
                 f'Original {script["production_style"]} video frame, vertical 9:16. '
