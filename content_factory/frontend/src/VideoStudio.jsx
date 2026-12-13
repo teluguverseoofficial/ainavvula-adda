@@ -6,6 +6,8 @@ export default function VideoStudio({ api, scripts, health }) {
   const [rendering, setRendering] = useState(false);
   const [render, setRender] = useState(null);
   const [error, setError] = useState("");
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceName, setVoiceName] = useState("te-IN-MohanNeural");
 
   useEffect(() => {
     fetch(api + "/api/video/capabilities")
@@ -21,7 +23,7 @@ export default function VideoStudio({ api, scripts, health }) {
     setError("");
     setRender(null);
     try {
-      const response = await fetch(api + "/api/scripts/" + scriptId + "/render", { method: "POST" });
+      const response = await fetch(api + "/api/scripts/" + scriptId + "/render", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice_enabled: voiceEnabled, voice_name: voiceName }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Video rendering failed.");
       setRender({ ...data, video_url: api + data.video_url, download_url: api + data.download_url });
@@ -53,6 +55,7 @@ export default function VideoStudio({ api, scripts, health }) {
         </span>
         <span className="setup">720 × 1280 · 24 FPS</span>
       </div>
+      <div className="voice-controls"><label className="voice-toggle"><input type="checkbox" checked={voiceEnabled} onChange={(e) => setVoiceEnabled(e.target.checked)} /> Generate Telugu dialogue voice</label>{voiceEnabled && <label>Telugu voice<select value={voiceName} onChange={(e) => setVoiceName(e.target.value)}><option value="te-IN-MohanNeural">Mohan · Male</option><option value="te-IN-ShrutiNeural">Shruti · Female</option></select></label>}</div>
       <form className="scene-plan-form" onSubmit={renderVideo}>
         <label>Approved script
           <select value={scriptId} onChange={(e) => setScriptId(e.target.value)} required>
@@ -71,7 +74,7 @@ export default function VideoStudio({ api, scripts, health }) {
         <video controls playsInline preload="metadata" src={render.video_url} />
         <a className="video-download" href={render.download_url}>Download MP4</a>
       </div>}
-      <p className="form-note left">This renderer makes a motion-comic video from your uploaded character images; it does not synthesize new character poses or lip-sync. Voice generation and full AI character animation are separate later upgrades.</p>
+      <p className="form-note left">Telugu narration is generated from each scene's Dialogue / narration field using the selected online Telugu TTS voice. An internet connection is required; no paid AI credits are used. This does not lip-sync the character images.</p>
     </section>
   );
 }
