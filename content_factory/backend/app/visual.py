@@ -129,10 +129,10 @@ def list_characters():
 def split_scenes(script):
     groups, current = [], None
     for line in script.splitlines():
-        s = line.strip()
+        s = re.sub(r"^[#*\\s]+|[*\\s]+$", "", line.strip())
         if not s:
             continue
-        if re.match(r"^(HOOK|SCENE\s*\d+|ENDING|INTRO|OUTRO)(\s*[-—:]|$)", s, re.I):
+        if re.match(r"^(HOOK|SCENE\\s*\\d+|ENDING|INTRO|OUTRO)(\\s*[-—:]|$)", s, re.I):
             if current:
                 groups.append(current)
             current = {"heading": s, "lines": []}
