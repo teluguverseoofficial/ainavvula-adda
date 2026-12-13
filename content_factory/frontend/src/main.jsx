@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import VideoStudio from "./VideoStudio.jsx";
 const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 function App() {
   const [health,setHealth]=useState("checking"), [categories,setCategories]=useState([]), [channels,setChannels]=useState([]), [scripts,setScripts]=useState([]), [error,setError]=useState("");
@@ -43,6 +44,7 @@ function App() {
       {scenes.length>0&&<div className="scene-list">{scenes.map(sc=><article className="scene-card" key={sc.id}><div className="panel-heading"><strong>Scene {sc.scene_number}: {sc.heading}</strong><span className="setup">{sc.duration_seconds}s · {sc.status}</span></div><label>Visual direction<textarea rows="2" value={sc.visual_direction} readOnly/></label><label>Dialogue / narration<textarea rows="2" value={sc.dialogue} readOnly/></label><label>Image prompt<textarea rows="4" value={sc.image_prompt} readOnly/></label></article>)}</div>}
       <p className="form-note left">This milestone creates editable-ready scene briefs and image prompts. It does not generate images yet.</p>
     </section>
+    <VideoStudio api={API} scripts={scripts} health={health} />
     <footer>AI CONTENT FACTORY <span>Low-cost, human-reviewed production.</span></footer>
   </main>;
 }
