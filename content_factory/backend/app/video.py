@@ -119,8 +119,16 @@ def scene_dialogue_items(scene):
             return [item for item in parsed if isinstance(item, dict) and str(item.get("text", "")).strip()]
     except (ValueError, TypeError):
         pass
-    # Legacy plans may contain plain dialogue text; never speak visual directions.
-    return [{"speaker": "Narrator", "text": raw}]
+    # Legacy plans may contain the whole scene body, including visual prompts.
+    # Only recover explicitly speaker-tagged lines; never speak unlabelled scene text.
+    items = []
+    for line in raw.splitlines():
+        match = __import__("re").match(r"^(NANNA|KARTHIK|NARRATOR)\\s*:\\s*(.+)$", line.strip(), flags=__import__("re").I)
+        if match:
+            key = match.group(1).upper()
+            speaker = {"NANNA": "Nanna", "KARTHIK": "Karthik", "NARRATOR": "Narrator"}[key]
+            items.append({"speaker": speaker, "text": match.group(2).strip()})
+    return items
 
 
 def make_scene_card(scene, characters, script_title, index, total, output_path):
