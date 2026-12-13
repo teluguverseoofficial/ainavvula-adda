@@ -21,7 +21,7 @@ RENDER_DIR = DATA_DIR / "renders"
 router = APIRouter(prefix="/api", tags=["video rendering"])
 
 WIDTH, HEIGHT, FPS = 720, 1280, 24
-MAX_SCENES = 30
+MAX_SCENES = 20
 
 
 def db():
@@ -179,9 +179,20 @@ def render_script(script_id):
             raise HTTPException(status_code=409, detail="Generate a scene plan before rendering.")
         if len(scenes) > MAX_SCENES:
             raise HTTPException(status_code=422, detail=f"A video can contain at most {MAX_SCENES} scenes.")
-        char_rows = conn.execute(
-            "SELECT id,name,image_filename FROM characters WHERE image_filename IS NOT NULL ORDER BY created_at"
-        ).fetchall()
+        if len(scenes) > max(1, int(script["duration_seconds"]) // 2):
+            raise HTTPException(status_code=422, detail="There are too many scenes for this video duration. Reduce the scene count and try again.")
+        selected_ids = [r["character_id"] for r in conn.execute("SELECT character_id FROM script_characters WHERE script_id=?", (script_id,)).fetchall()]
+        if selected_ids:
+            marks = ",".join("?" for _ in selected_ids)
+            char_rows = conn.execute(
+                f"SELECT id,name,image_filename FROM characters WHERE image_filename IS NOT NULL AND id IN ({marks}) ORDER BY created_at",
+                selected_ids
+            ).fetchall()
+        else:
+            # Compatibility for scene plans created before character associations were stored.
+            char_rows = conn.execute(
+                "SELECT id,name,image_filename FROM characters WHERE image_filename IS NOT NULL ORDER BY created_at"
+            ).fetchall()
         characters = []
         for row in char_rows:
             image_path = IMAGE_DIR / row["image_filename"]
@@ -211,7 +222,12 @@ def render_script(script_id):
             segment_paths = []
             weights = [max(1, int(s.get("duration_seconds") or 1)) for s in scenes]
             total_weight = sum(weights)
-            durations = [max(2, round(target_duration * w / total_weight)) for w in weights]
+            durations = [max(1, int(target_duration * w / total_weight)) for w in weights]
+            while sum(durations) > target_duration:
+                idx = max((i for i, value in enumerate(durations) if value > 1), key=lambda i: durations[i], default=None)
+                if idx is None:
+                    break
+                durations[idx] -= 1
             durations[-1] += target_duration - sum(durations)
             for i, (scene, seconds) in enumerate(zip(scenes, durations), 1):
                 card_path = temp / f"scene_{i:02d}.jpg"
