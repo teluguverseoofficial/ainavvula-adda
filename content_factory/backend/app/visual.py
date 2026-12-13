@@ -176,8 +176,8 @@ def plan_scenes(script_id: str, p: ScenePlanRequest):
             visual = " ".join(visual_lines) or "Show the characters reacting naturally to the scene situation."
             dialogue_lines = []
             for raw_line in g["lines"]:
-                line = re.sub(r"^(DIALOGUE|NARRATION|VOICEOVER)\\s*:\\s*", "", raw_line.strip(), flags=re.I)
-                match = re.match(r"^(NANNA|KARTHIK|NARRATOR|NARRATION)\\s*:\\s*(.+)$", line, flags=re.I)
+                line = re.sub(r"^(DIALOGUE|NARRATION|VOICEOVER)\s*:\s*", "", raw_line.strip(), flags=re.I)
+                match = re.match(r"^(NANNA|KARTHIK|NARRATOR|NARRATION)\s*:\s*(.+)$", line, flags=re.I)
                 if match:
                     key = match.group(1).upper()
                     speaker = {"NANNA": "Nanna", "KARTHIK": "Karthik", "NARRATOR": "Narrator", "NARRATION": "Narrator"}[key]
