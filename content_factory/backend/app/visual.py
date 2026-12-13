@@ -129,7 +129,7 @@ def list_characters():
 def split_scenes(script):
     groups, current = [], None
     for line in script.splitlines():
-        s = line.strip()
+        s = re.sub(r"^[#*\s]+|[*\s]+$", "", line.strip())
         if not s:
             continue
         if re.match(r"^(HOOK|SCENE\s*\d+|ENDING|INTRO|OUTRO)(\s*[-—:]|$)", s, re.I):
@@ -176,7 +176,8 @@ def plan_scenes(script_id: str, p: ScenePlanRequest):
             visual = " ".join(visual_lines) or "Show the characters reacting naturally to the scene situation."
             dialogue_lines = []
             for raw_line in g["lines"]:
-                line = re.sub(r"^(DIALOGUE|NARRATION|VOICEOVER)\s*:\s*", "", raw_line.strip(), flags=re.I)
+                clean_line = re.sub(r"^[#*\s]+|[*\s]+$", "", raw_line.strip())
+                line = re.sub(r"^(DIALOGUE|NARRATION|VOICEOVER)\s*:\s*", "", clean_line, flags=re.I)
                 match = re.match(r"^(NANNA|KARTHIK|NARRATOR|NARRATION)\s*:\s*(.+)$", line, flags=re.I)
                 if match:
                     key = match.group(1).upper()
