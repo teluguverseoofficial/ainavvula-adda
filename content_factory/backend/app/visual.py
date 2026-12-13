@@ -226,3 +226,23 @@ def update_scene(scene_id: str, p: dict):
         return dict(c.execute("SELECT * FROM scene_plans WHERE id=?", (scene_id,)).fetchone())
     finally:
         c.close()
+
+
+@router.delete("/characters/{character_id}")
+def delete_character(character_id: str):
+    c = db()
+    try:
+        row = c.execute("SELECT image_filename FROM characters WHERE id=?", (character_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Character not found")
+        c.execute("DELETE FROM script_characters WHERE character_id=?", (character_id,))
+        c.execute("DELETE FROM characters WHERE id=?", (character_id,))
+        c.commit()
+        if row["image_filename"]:
+            try:
+                (IMAGE_DIR / row["image_filename"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return {"deleted": True, "character_id": character_id}
+    finally:
+        c.close()
