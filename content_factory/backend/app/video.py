@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import importlib.util
 import sqlite3
 import subprocess
 import tempfile
@@ -337,7 +338,7 @@ def video_capabilities():
         conn.close()
     return {"ffmpeg_available": available, "reference_images": images,
             "render_mode": "local_ffmpeg_motion_comic", "resolution": "720x1280", "fps": FPS,
-            "voice_available": __import__("importlib").util.find_spec("edge_tts") is not None,
+            "voice_available": importlib.util.find_spec("edge_tts") is not None,
             "telugu_voices": ["te-IN-MohanNeural", "te-IN-ShrutiNeural"]}
 
 
