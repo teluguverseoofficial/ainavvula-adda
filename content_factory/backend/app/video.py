@@ -123,7 +123,7 @@ def scene_dialogue_items(scene):
     # Only recover explicitly speaker-tagged lines; never speak unlabelled scene text.
     items = []
     for line in raw.splitlines():
-        match = __import__("re").match(r"^(NANNA|KARTHIK|NARRATOR)\\s*:\\s*(.+)$", line.strip(), flags=__import__("re").I)
+        match = __import__("re").match(r"^(NANNA|KARTHIK|NARRATOR)\s*:\s*(.+)$", line.strip(), flags=__import__("re").I)
         if match:
             key = match.group(1).upper()
             speaker = {"NANNA": "Nanna", "KARTHIK": "Karthik", "NARRATOR": "Narrator"}[key]
@@ -174,7 +174,7 @@ def make_scene_card(scene, characters, script_title, index, total, output_path):
         draw.text((110, 480), "AI NAVVULA ADDA", font=title_font, fill="#c9ed91")
 
     dialogue_items = scene_dialogue_items(scene)
-    dialogue = "\\n".join(str(item.get("speaker", "Narrator")) + ": " + str(item.get("text", "")) for item in dialogue_items)
+    dialogue = "\n".join(str(item.get("speaker", "Narrator")) + ": " + str(item.get("text", "")) for item in dialogue_items)
     visual = str(scene.get("visual_direction") or "")
     draw.rounded_rectangle((34, 820, WIDTH - 34, 1218), radius=26, fill="#202c3d", outline="#3b4a60", width=2)
     draw.text((58, 846), "DIALOGUE / NARRATION", font=small_font, fill="#c9ed91")
@@ -308,7 +308,7 @@ def render_script(script_id, request: RenderRequest):
                                 raise RuntimeError("Telugu voice generation failed. Check your internet connection and try again. " + (tts.stderr or tts.stdout or "")[-700:])
                             line_files.append(line_file)
                         line_list = temp / f"voice_lines_{i:02d}.txt"
-                        line_list.write_text("".join("file '" + p.as_posix() + "'\\n" for p in line_files), encoding="utf-8")
+                        line_list.write_text("".join("file '" + p.as_posix() + "'\n" for p in line_files), encoding="utf-8")
                         run_checked([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(line_list),
                                      "-c:a", "libmp3lame", "-q:a", "4", str(voice_raw)])
                         run_checked([ffmpeg, "-y", "-i", str(voice_raw), "-af", "apad",
