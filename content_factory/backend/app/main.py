@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from .scripts import router as scripts_router, initialize_scripts_db
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DB = APP_DIR / "data" / "content_factory.db"
@@ -72,13 +73,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(scripts_router)
+
 @app.on_event("startup")
 def on_startup() -> None:
     initialize_database()
+    initialize_scripts_db()
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "service": "ai-content-factory-api", "phase": 1}
+    return {"status": "ok", "service": "ai-content-factory-api", "phase": 2}
 
 @app.get("/api/categories")
 def list_categories() -> list[dict]:

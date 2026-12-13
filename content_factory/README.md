@@ -1,63 +1,65 @@
-# AI Content Factory — Phase 1
+# AI Content Factory — Phases 1 and 2
 
-A budget-first, multi-channel content operations platform. Phase 1 delivers the local dashboard foundation and channel/category management API. It does **not** generate or publish videos yet.
+A budget-first, multi-channel content operations platform. The existing AI Navvula Adda bot remains untouched; the factory is isolated under `content_factory/`.
 
-## Design principles
-- Keep the existing AI Navvula Adda bot untouched; this platform lives in its own `content_factory/` directory.
-- Start with one channel and expand through reusable channel profiles.
-- Support three production styles: animated, realistic and faceless.
-- Prefer local/open-source tools; use optional cloud GPU only for workloads the local machine cannot handle.
-- Require human approval before publishing until quality checks are proven.
+## Current capabilities
+- FastAPI backend with SQLite channel registry.
+- React + Vite dashboard for channel registration.
+- Three production styles: animated, realistic and faceless.
+- Script Studio: create a draft from a title, topic, audience, language, style and target duration.
+- Script library: edit, save and approve drafts.
+- Optional local Ollama integration. If no local model is configured or reachable, the API creates a clearly labelled starter template instead of calling a paid API.
 
-## Phase 1 scope
-- FastAPI backend with SQLite (no managed database bill).
-- React + Vite dashboard.
-- Channel registry and supported content categories.
-- Health endpoint and placeholder production-job endpoint.
-- No API keys or paid services required to run the dashboard.
+## Run locally on Windows
 
-## Run locally
-
-### Backend
-```bash
+### Backend — PowerShell terminal 1
+```powershell
 cd content_factory/backend
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
 ```
 
-API: http://localhost:8000  
-Swagger docs: http://localhost:8000/docs
+API docs: http://localhost:8000/docs
 
-### Frontend
-Open a second terminal:
-```bash
+### Frontend — PowerShell terminal 2
+```powershell
 cd content_factory/frontend
-npm install
-npm run dev
+npm.cmd install
+npm.cmd run dev
 ```
 
 Dashboard: http://localhost:5173
 
-Set `VITE_API_BASE_URL` if the API is not running at http://localhost:8000.
+## Phase 2 API
+- `POST /api/scripts/generate` — create a script draft.
+- `GET /api/scripts` — list saved drafts.
+- `PATCH /api/scripts/{script_id}` — edit title/script text or change status to `approved` / `archived`.
+- `GET /api/channels` and `POST /api/channels` — manage channel profiles.
 
-## Phase 1 API
-- `GET /api/health`
-- `GET /api/categories`
-- `GET /api/channels`
-- `POST /api/channels`
-- `GET /api/jobs` (empty list until the production worker is added)
+## Optional local AI with Ollama
 
-## Next phases
-1. Add content briefs, scripts and human review.
-2. Add interchangeable image, voice and video providers.
-3. Add FFmpeg assembly and render validation.
-4. Add OAuth-based YouTube channel connections and upload scheduling.
-5. Add YouTube analytics and performance reporting.
+Phase 2 works without Ollama by using starter templates. To use a local language model, install Ollama separately, download a model appropriate for the computer's RAM/GPU, then set these environment variables in the backend terminal before starting FastAPI:
+
+```powershell
+$env:OLLAMA_MODEL="your-downloaded-model-name"
+$env:OLLAMA_URL="http://127.0.0.1:11434/api/generate"
+python -m uvicorn app.main:app --reload
+```
+
+Do not select or download a large model until checking the computer's specifications. Local inference uses the computer's own memory and processing power.
 
 ## Cost guardrails
-SQLite and the dashboard run locally. Do not start a rented GPU by default. Estimate GPU cost per render and require an explicit operator action before launching a paid workload. YouTube API usage is subject to Google's project quota and policies.
+- No paid AI API is called by default.
+- No GPU cloud is started automatically.
+- Keep human approval before any future video rendering or publishing.
+- Verify factual claims and rights for assets before publishing.
+- YouTube API usage is subject to Google project quota and platform policies.
+
+## Roadmap
+1. Phase 3: interchangeable image, voice and video providers plus character profiles.
+2. Phase 4: FFmpeg assembly, subtitles and render quality checks.
+3. Phase 5: YouTube OAuth, channel linking and scheduled uploads.
+4. Phase 6: analytics and performance reporting.
