@@ -286,7 +286,7 @@ def render_script(script_id, request: RenderRequest):
                         spoken = str(item.get("text") or "").strip()
                         if not spoken:
                             continue
-                        if not any("\\u0c00" <= ch <= "\\u0c7f" for ch in spoken):
+                        if not any("\u0c00" <= ch <= "\u0c7f" for ch in spoken):
                             raise HTTPException(status_code=422, detail=f"Scene {i} contains dialogue that is not written in Telugu script. Add natural Telugu dialogue under NANNA: or KARTHIK: and regenerate the scene plan.")
                     line_files = []
                     spoken_duration = 0.0
@@ -303,7 +303,7 @@ def render_script(script_id, request: RenderRequest):
                         spoken_duration += line_duration
                         line_files.append(line_file)
                     line_list = temp / f"voice_lines_{i:02d}.txt"
-                    line_list.write_text("".join("file '" + p.as_posix() + "'\\n" for p in line_files), encoding="utf-8")
+                    line_list.write_text("".join("file '" + p.as_posix() + "'\n" for p in line_files), encoding="utf-8")
                     voice_raw = temp / f"voice_raw_{i:02d}.mp3"
                     run_checked([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(line_list), "-c:a", "libmp3lame", "-q:a", "4", str(voice_raw)])
                     durations[i - 1] = max(durations[i - 1], int(math.ceil(spoken_duration + 0.8)))
@@ -340,11 +340,11 @@ def render_script(script_id, request: RenderRequest):
 
             target_duration = sum(durations)
             concat_file = temp / "concat.txt"
-            concat_file.write_text("".join(f"file '{p.as_posix()}'\\n" for p in segment_paths), encoding="utf-8")
+            concat_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in segment_paths), encoding="utf-8")
             music_path = Path(os.getenv("CONTENT_FACTORY_BACKGROUND_MUSIC", str(DATA_DIR / "background_music.mp3")))
             if request.voice_enabled:
                 voice_list = temp / "voice_concat.txt"
-                voice_list.write_text("".join(f"file '{p.as_posix()}'\\n" for p in voice_segments), encoding="utf-8")
+                voice_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in voice_segments), encoding="utf-8")
                 voice_concat = temp / "voice_all.mp3"
                 run_checked([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(voice_list), "-c:a", "libmp3lame", "-q:a", "4", str(voice_concat)])
 
