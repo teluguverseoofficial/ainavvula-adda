@@ -5,6 +5,7 @@ from pathlib import Path
 from src.script_gen import generate_scenario, save_scenario
 from src.tts_edge import generate_dialogue_audio
 from src.video_render import render_short_video
+from src.yt_upload import upload_unlisted_short
 
 
 def main() -> None:
@@ -23,6 +24,11 @@ def main() -> None:
         default="assets/fonts/NotoSansTelugu-Bold.ttf",
         help="Path to a Telugu TTF font for burned-in captions",
     )
+    parser.add_argument(
+        "--upload-unlisted",
+        action="store_true",
+        help="Upload the rendered Short to YouTube as an unlisted draft",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
@@ -40,7 +46,8 @@ def main() -> None:
         with scenario_path.open("r", encoding="utf-8-sig") as handle:
             scenario = json.load(handle)
 
-    print(f"Loaded: {scenario.get('title', scenario_path.stem)}")
+    title = scenario.get("title", scenario_path.stem)
+    print(f"Loaded: {title}")
     segments = generate_dialogue_audio(scenario, output_dir=output_dir / "audio")
     print(f"Synthesized {len(segments)} Telugu audio segments.")
 
@@ -52,6 +59,22 @@ def main() -> None:
         font_path=args.font_path,
     )
     print(f"Rendered Short: {final_video}")
+
+    if args.upload_unlisted:
+        description_parts = [
+            scenario.get("hook", ""),
+            scenario.get("punchline", ""),
+            "AI Navvula Adda | Telugu AI Comedy",
+        ]
+        description = "\n\n".join(part for part in description_parts if part)
+        tags = scenario.get("tags", ["telugucomedy", "ainavvulaadda", "youtubeshorts"])
+        video_id = upload_unlisted_short(
+            video_path=final_video,
+            title=title,
+            description=description,
+            tags=tags,
+        )
+        print(f"Uploaded unlisted draft: https://youtube.com/shorts/{video_id}")
 
 
 if __name__ == "__main__":

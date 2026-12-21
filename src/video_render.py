@@ -1,4 +1,4 @@
-﻿import json
+import json
 import shutil
 import subprocess
 import tempfile
@@ -111,6 +111,12 @@ def render_short_video(
                     f"{duration:.3f}",
                     "-vf",
                     ",".join(vf_parts),
+                    "-af",
+                    "aresample=44100:async=1:first_pts=0,asetpts=PTS-STARTPTS",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -143,8 +149,18 @@ def render_short_video(
             "0",
             "-i",
             str(concat_list),
-            "-c",
+            "-c:v",
             "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
             str(final_output),
         ]
         subprocess.run(concat_cmd, check=True)
