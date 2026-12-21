@@ -1,0 +1,37 @@
+{
+  "title": "OTP Chai Confusion",
+  "hook": "నాన్నకు ఓటీపీ చెబితే టీ వస్తుందనుకున్నాడు!",
+  "lines": [
+    {
+      "speaker": "Karthik",
+      "telugu_text": "నాన్న, ఫోన్‌కు ఆరు అంకెల ఓటీపీ వచ్చింది, ఎవరికీ చెప్పకండి.",
+      "caption": "ఫోన్‌కు ఓటీపీ వచ్చింది, ఎవరికీ చెప్పకండి.",
+      "clip_hint": "karthik_phone"
+    },
+    {
+      "speaker": "Nanna",
+      "telugu_text": "ఓటీపీ అంటే ఓల్డ్ టౌన్ పచ్చడి కాదా? మరి ఇందాక టీ ఆర్డర్ చేశావే?",
+      "caption": "OTP అంటే ఓల్డ్ టౌన్ పచ్చడి కాదా?",
+      "clip_hint": "nanna_confused"
+    },
+    {
+      "speaker": "Karthik",
+      "telugu_text": "అది వన్ టైమ్ పాస్‌వర్డ్ నాన్న, టీ కాదు!",
+      "caption": "అది వన్ టైమ్ పాస్‌వర్డ్ నాన్న!",
+      "clip_hint": "karthik_facepalm"
+    },
+    {
+      "speaker": "Nanna",
+      "telugu_text": "సరేలే, ఆ పాస్‌వర్డ్ చెప్పి ముందు రెండు కప్పుల అల్లం టీ తీసుకురా.",
+      "caption": "ముందు రెండు కప్పుల అల్లం టీ తీసుకురా.",
+      "clip_hint": "nanna_tea"
+    }
+  ],
+  "punchline": "ఓటీపీ సేఫ్... కానీ కార్తీక్ జేబు సేఫ్ కాదు!",
+  "tags": [
+    "telugucomedy",
+    "ainavvulaadda",
+    "youtubeshorts",
+    "karthikandnanna"
+  ]
+}

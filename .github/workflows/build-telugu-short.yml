@@ -1,0 +1,63 @@
+name: build-telugu-short
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: scenario or topic"
+        required: true
+        default: "scenario"
+        type: choice
+        options:
+          - scenario
+          - topic
+      scenario:
+        description: "Path to scenario JSON (when mode=scenario)"
+        required: false
+        default: "scenarios/otp_chai_confusion.json"
+        type: string
+      topic:
+        description: "Telugu comedy topic (when mode=topic)"
+        required: false
+        default: "UPI QR code confusion at kirana shop"
+        type: string
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build Telugu Short (scenario mode)
+        if: inputs.mode == 'scenario'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python build_video.py --scenario "${{ inputs.scenario }}" --output-dir output
+
+      - name: Build Telugu Short (topic mode)
+        if: inputs.mode == 'topic'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python build_video.py --topic "${{ inputs.topic }}" --output-dir output
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ainavvula-short
+          path: output/*.mp4
+          if-no-files-found: error
